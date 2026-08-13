@@ -1705,8 +1705,28 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                 // TODO: pass backend to the callback, then the user can decide if they want to synchronize
                 ggml_backend_synchronize(split_backend);
 
-                if (need && !sched->callback_eval(t, false, sched->callback_eval_user_data)) {
-                    break;
+                if (need) {
+                    // BigMoeOnEdge's eval callback reads tensor->data from CPU. When the split backend
+                    // is a GPU, t->data is a device pointer. Copy the evaluated tensor to a temporary
+                    // host buffer, call the callback, then copy any writes back. This keeps the public
+                    // callback ABI unchanged while making GPU graphs transparent to CPU-side consumers.
+                    const bool on_host = !t->buffer || ggml_backend_buffer_is_host(t->buffer);
+                    void * host_data = nullptr;
+                    void * orig_data = t->data;
+                    if (!on_host) {
+                        const size_t nbytes = ggml_nbytes(t);
+                        host_data = malloc(nbytes);
+                        GGML_ASSERT(host_data);
+                        ggml_backend_tensor_get(t, host_data, 0, nbytes);
+                        t->data = host_data;
+                    }
+                    bool cont = sched->callback_eval(t, false, sched->callback_eval_user_data);
+                    if (host_data) {
+                        ggml_backend_tensor_set(t, host_data, 0, ggml_nbytes(t));
+                        t->data = orig_data;
+                        free(host_data);
+                    }
+                    if (!cont) break;
                 }
 
                 j0 = j1;
