@@ -1710,7 +1710,11 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                     // is a GPU, t->data is a device pointer. Copy the evaluated tensor to a temporary
                     // host buffer, call the callback, then copy any writes back. This keeps the public
                     // callback ABI unchanged while making GPU graphs transparent to CPU-side consumers.
-                    const bool on_host = !t->buffer || ggml_backend_buffer_is_host(t->buffer);
+                    //
+                    // The original check used t->buffer, but intermediate tensors may have no buffer
+                    // even though their data lives on the split backend (e.g. CUDA intermediates). The
+                    // definitive test is whether the backend that produced t is a host backend.
+                    const bool on_host = ggml_backend_is_cpu(split_backend);
                     void * host_data = nullptr;
                     void * orig_data = t->data;
                     if (!on_host) {
